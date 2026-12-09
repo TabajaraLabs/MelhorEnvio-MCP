@@ -1,0 +1,5 @@
+token.json
+__pycache__/
+*.xlsx
+*.pyc
+.env
