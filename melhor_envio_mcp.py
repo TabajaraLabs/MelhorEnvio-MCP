@@ -14,7 +14,7 @@ import json, os, sys, time, urllib.request, urllib.error, urllib.parse
 from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 
-VERSAO = "1.03"  # historico: 1.01 base; 1.02 planilha le coluna Envio (P/S), remetente automatico, padroes de pacote/produto; 1.03 campo agency no carrinho (corrige HTTP 500 no sandbox); publico: padroes genericos
+VERSAO = "1.04"  # historico: 1.04 me_etiqueta_avulsa (valida CPF/CEP, cota e cria 1 etiqueta no carrinho);  1.01 base; 1.02 planilha le coluna Envio (P/S), remetente automatico, padroes de pacote/produto; 1.03 campo agency no carrinho (corrige HTTP 500 no sandbox); publico: padroes genericos
 HERE = Path(__file__).resolve().parent
 TOKEN_FILE = HERE / "token.json"
 ENV = os.environ.get("MELHORENVIO_ENV", "production").lower()
@@ -327,6 +327,117 @@ def me_planilha_para_carrinho(arquivo_xlsx: str, simular: bool = True, linhas: l
             erros.append({"linha": o["linha"], "erro": str(e)})
     saida["criados"] = criados
     return saida
+
+
+# ---------------------------------------------------------------- etiqueta avulsa
+def _cpf_valido(cpf):
+    c = _digitos(cpf)
+    if len(c) != 11 or c == c[0] * 11:
+        return False
+    for n in (9, 10):
+        soma = sum(int(c[i]) * (n + 1 - i) for i in range(n))
+        if (soma * 10 % 11) % 10 != int(c[n]):
+            return False
+    return True
+
+
+def _viacep(cep):
+    try:
+        req = urllib.request.Request(f"https://viacep.com.br/ws/{cep}/json/", headers={"User-Agent": UA or "melhor-envio-mcp"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            d = json.loads(r.read().decode("utf-8"))
+        return None if d.get("erro") else d
+    except Exception:
+        return None
+
+
+@mcp.tool()
+def me_etiqueta_avulsa(nome: str, cpf: str, telefone: str, cep: str, numero: str,
+                       altura_cm: float, largura_cm: float, comprimento_cm: float, peso_kg: float,
+                       valor_seguro: float, conteudo: str, servico: str = "", rua: str = "",
+                       complemento: str = "", bairro: str = "", cidade: str = "", uf: str = "",
+                       email: str = "", nao_comercial: bool = True, criar_no_carrinho: bool = False) -> dict:
+    """Prepara UMA etiqueta avulsa (fora da planilha). Valida o CPF, confere/completa o endereco pelo ViaCEP,
+    checa os limites dos Correios, cota PAC/SEDEX/Mini Envios e, se `servico` ('P' ou 'S') for dado e
+    criar_no_carrinho=True, cria a etiqueta NO CARRINHO (nao paga nada; pagar so com me_comprar_etiquetas).
+    Sem `servico` ou com criar_no_carrinho=False, so devolve a validacao e a cotacao.
+    Padroes: envio nao comercial com declaracao de conteudo; item = `conteudo`, 1 un., valor = `valor_seguro`."""
+    avisos, erros = [], []
+    if not _cpf_valido(cpf):
+        erros.append("CPF invalido (digitos verificadores nao conferem)")
+    cep_d = _digitos(cep)
+    if len(cep_d) != 8:
+        erros.append(f"CEP '{cep}' nao tem 8 digitos")
+    if erros:
+        return {"ok": False, "erros": erros}
+    end = {"rua": rua, "bairro": bairro, "cidade": cidade, "uf": uf.upper()}
+    v = _viacep(cep_d)
+    if v is None:
+        avisos.append("ViaCEP nao respondeu ou CEP inexistente: enderecos nao conferidos")
+    else:
+        ref = {"rua": v.get("logradouro", ""), "bairro": v.get("bairro", ""), "cidade": v.get("localidade", ""), "uf": v.get("uf", "")}
+        for k, val in ref.items():
+            if not end[k]:
+                end[k] = val
+            elif k in ("cidade", "uf") and _norm(end[k]) != _norm(val):
+                avisos.append(f"{k} informado '{end[k]}' difere do ViaCEP '{val}'")
+            elif k == "rua" and _norm(end[k]) != _norm(val):
+                avisos.append(f"rua informada '{end[k]}'; ViaCEP grafa '{val}'")
+    falt = [k for k, val in end.items() if not val]
+    if falt:
+        return {"ok": False, "erros": ["Endereco incompleto: " + ", ".join(falt)], "avisos": avisos}
+    lados = sorted([altura_cm, largura_cm, comprimento_cm])
+    if peso_kg > 30 or lados[-1] > 100 or sum(lados) > 200:
+        avisos.append("Caixa fora dos limites de PAC/SEDEX (30 kg, lado max 100 cm, soma max 200 cm)")
+    cot = api("POST", "me/shipment/calculate", {
+        "from": {"postal_code": _remetente_cep()}, "to": {"postal_code": cep_d},
+        "products": [{"id": "1", "width": largura_cm, "height": altura_cm, "length": comprimento_cm,
+                      "weight": peso_kg, "insurance_value": valor_seguro, "quantity": 1}]})
+    cotacao = [{"servico": c.get("name"), "id": c.get("id"), "preco": c.get("price"),
+                "prazo_dias": c.get("delivery_range"), "erro": c.get("error")}
+               for c in (cot if isinstance(cot, list) else []) if c.get("id") in (1, 2, 17)]
+    saida = {"ok": True, "versao": VERSAO, "ambiente": ENV, "destinatario": {
+                 "nome": nome, "cpf": _digitos(cpf), "telefone": _digitos(telefone), "cep": cep_d, **end,
+                 "numero": numero, "complemento": complemento},
+             "caixa": {"altura": altura_cm, "largura": largura_cm, "comprimento": comprimento_cm, "peso_kg": peso_kg},
+             "valor_seguro": valor_seguro, "conteudo": conteudo, "cotacao": cotacao, "avisos": avisos}
+    letra = servico.strip().upper()
+    if not letra or not criar_no_carrinho:
+        saida["carrinho"] = "nao criado"
+        return saida
+    if letra not in SERVICO_POR_LETRA:
+        saida.update(ok=False, erros=["servico deve ser 'P' (PAC) ou 'S' (SEDEX)"])
+        return saida
+    sid = SERVICO_POR_LETRA[letra]
+    sel = next((c for c in cotacao if c["id"] == sid), None)
+    if not sel or sel.get("erro"):
+        saida.update(ok=False, erros=[f"{'PAC' if sid == 1 else 'SEDEX'} indisponivel: " + str((sel or {}).get("erro", "sem cotacao"))])
+        return saida
+    rem, faltam = _remetente()
+    if faltam:
+        saida.update(ok=False, erros=["Remetente incompleto: " + ", ".join(faltam)])
+        return saida
+    to = {"name": nome, "phone": _digitos(telefone), "document": _digitos(cpf), "address": end["rua"],
+          "number": numero, "complement": complemento, "district": end["bairro"], "city": end["cidade"],
+          "state_abbr": end["uf"], "country_id": "BR", "postal_code": cep_d}
+    if email:
+        to["email"] = email
+    item = {"service": sid, "from": rem, "to": to,
+            "products": [{"name": conteudo, "quantity": 1, "unitary_value": valor_seguro}],
+            "volumes": [{"height": altura_cm, "width": largura_cm, "length": comprimento_cm, "weight": peso_kg}],
+            "options": {"insurance_value": valor_seguro, "receipt": False, "own_hand": False,
+                        "reverse": False, "non_commercial": nao_comercial}}
+    if AGENCIA:
+        item["agency"] = int(AGENCIA)
+    resp = api("POST", "me/cart", item)
+    saida["carrinho"] = {"order_id": resp.get("id"), "protocolo": resp.get("protocol"), "servico": sel["servico"],
+                         "preco": resp.get("price"), "status": resp.get("status"), "peso_cubado": resp.get("billed_weight")}
+    return saida
+
+
+def _remetente_cep():
+    rem, _ = _remetente()
+    return rem["postal_code"]
 
 
 if __name__ == "__main__":

@@ -46,7 +46,7 @@ Variaveis: `MELHORENVIO_ENV` (`sandbox` ou `production`, padrao `production`), `
 
 ## Ferramentas
 - **Consulta:** `me_versao`, `me_usuario`, `me_saldo`, `me_enderecos_remetente`, `me_servicos`, `me_calcular_frete`.
-- **Carrinho:** `me_adicionar_ao_carrinho`, `me_listar_carrinho`, `me_remover_do_carrinho`, `me_planilha_para_carrinho`.
+- **Carrinho:** `me_adicionar_ao_carrinho`, `me_listar_carrinho`, `me_remover_do_carrinho`, `me_planilha_para_carrinho`, `me_etiqueta_avulsa`.
 - **Compra e etiqueta:** `me_comprar_etiquetas`, `me_gerar_etiquetas`, `me_imprimir_etiquetas`, `me_cancelar_etiqueta`.
 - **Acompanhamento:** `me_buscar_etiquetas`, `me_detalhar_etiqueta`, `me_rastrear`, `me_api_get` (GET generico).
 
@@ -56,6 +56,9 @@ Fluxo: cotar > carrinho > **comprar** > gerar > imprimir. A geracao e assincrona
 - `me_comprar_etiquetas` **gasta saldo real em producao**. Exige `total_confirmado` igual a soma do carrinho; se divergir, recusa e nada e comprado. O assistente deve sempre mostrar a lista e o total e receber um "sim" explicito antes.
 - `me_planilha_para_carrinho` comeca em `simular=True` e nunca paga: no maximo coloca no carrinho.
 - Nenhuma senha passa pelo servidor; so o token OAuth.
+
+## Etiqueta avulsa (`me_etiqueta_avulsa`)
+Prepara UMA etiqueta fora de planilha: valida os digitos do CPF, confere/completa o endereco pelo ViaCEP, checa os limites dos Correios (30 kg, lado max 100 cm, soma max 200 cm), cota PAC/SEDEX/Mini Envios e, com `servico` = `P` ou `S` e `criar_no_carrinho=True`, cria a etiqueta no carrinho. Nunca paga; a compra e so por `me_comprar_etiquetas`. Padrao: envio nao comercial com declaracao de conteudo.
 
 ## Planilha (`me_planilha_para_carrinho`)
 Primeira aba `.xlsx`; colunas lidas pelo cabecalho: `Nome`, `CPF`, `Telefone`, `Email`, `CEP`, `Rua`, `Numero`, `Complemento`, `Bairro`, `Cidade`, `UF`, `Envio (P/S)` (P = PAC, S = SEDEX; vazio = a linha e ignorada) e, opcionalmente, `Ref` (rotulo da linha; senao usa o numero da linha).
