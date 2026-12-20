@@ -13,5 +13,3 @@ Copyright (c) 2026 Tabajara Labs.
 ## O que não está coberto
 
 Material de terceiros presente aqui (ROMs e firmwares de fabricantes, código ou documentos de outros autores, partes sob GPL ou outras licenças) **não** é coberto por esta licença e mantém as licenças e os direitos dos seus titulares. Arquivos e pastas com licença própria (por exemplo um `LICENSE` dentro de uma subpasta) seguem essa licença.
-
-As versões publicadas antes de 20/12/2026 sob a licença MIT continuam sob a MIT para quem as obteve nessa época.
