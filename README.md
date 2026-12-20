@@ -72,3 +72,7 @@ Testado de ponta a ponta no **sandbox**: cotacao, carrinho (inclusive por planil
 
 ## Licenca
 MIT (uso livre, inclusive comercial). Veja `LICENSE`.
+
+## Licença
+
+Conteúdo original sob **CC BY‑NC 4.0**: uso livre, inclusive em outros projetos, **desde que citada a origem (Tabajara Labs)** e **sem fins comerciais**. Detalhes em [`LICENCA.md`](LICENCA.md); texto legal em `LICENSE`. Material de terceiros mantém as licenças originais.
